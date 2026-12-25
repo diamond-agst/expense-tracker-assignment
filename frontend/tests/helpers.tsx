@@ -1,10 +1,16 @@
-import { MantineProvider } from "@mantine/core";
 import { render } from "@testing-library/react";
-import type { ReactElement } from "react";
+import { ConfigProvider } from "antd";
+import type { ReactElement, ReactNode } from "react";
 import { vi } from "vitest";
+import { theme } from "@/lib/theme";
 
-export function renderWithMantine(ui: ReactElement) {
-  return render(<MantineProvider>{ui}</MantineProvider>);
+// wrapper (а не обёртка вокруг ui), чтобы rerender() не пересоздавал всё дерево.
+export function renderWithAntd(ui: ReactElement) {
+  return render(ui, {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <ConfigProvider theme={theme}>{children}</ConfigProvider>
+    ),
+  });
 }
 
 /** Промис, который завершаем вручную: так тест управляет порядком ответов. */

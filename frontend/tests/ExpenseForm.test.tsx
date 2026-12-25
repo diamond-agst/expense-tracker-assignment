@@ -1,9 +1,9 @@
-import { screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ExpenseForm } from "@/components/ExpenseForm";
 import { ApiError } from "@/lib/api";
-import { deferred, renderWithMantine } from "./helpers";
+import { deferred, renderWithAntd } from "./helpers";
 
 async function fillForm(user: ReturnType<typeof userEvent.setup>) {
   await user.type(screen.getByLabelText(/date/i), "2026-12-10");
@@ -16,7 +16,7 @@ describe("ExpenseForm", () => {
   it("shows browser validation errors next to the field", async () => {
     const user = userEvent.setup();
     const onCreate = vi.fn();
-    renderWithMantine(<ExpenseForm onCreate={onCreate} />);
+    renderWithAntd(<ExpenseForm onCreate={onCreate} />);
 
     await user.click(screen.getByRole("button", { name: /add expense/i }));
 
@@ -29,7 +29,7 @@ describe("ExpenseForm", () => {
   it("rejects a whitespace-only vendor", async () => {
     const user = userEvent.setup();
     const onCreate = vi.fn();
-    renderWithMantine(<ExpenseForm onCreate={onCreate} />);
+    renderWithAntd(<ExpenseForm onCreate={onCreate} />);
     await fillForm(user);
     await user.clear(screen.getByLabelText(/vendor/i));
     await user.type(screen.getByLabelText(/vendor/i), "   ");
@@ -43,8 +43,8 @@ describe("ExpenseForm", () => {
     const user = userEvent.setup();
     const onCreate = vi
       .fn()
-      .mockResolvedValue({ ok: false, error: new ApiError(422, "fix", { amount: "Input should be greater than 0" }) });
-    renderWithMantine(<ExpenseForm onCreate={onCreate} />);
+      .mockRejectedValue(new ApiError(422, "fix", { amount: "Input should be greater than 0" }));
+    renderWithAntd(<ExpenseForm onCreate={onCreate} />);
     await fillForm(user);
     await user.click(screen.getByRole("button", { name: /add expense/i }));
 
@@ -56,8 +56,8 @@ describe("ExpenseForm", () => {
 
   it("clears the form after a successful submit", async () => {
     const user = userEvent.setup();
-    const onCreate = vi.fn().mockResolvedValue({ ok: true });
-    renderWithMantine(<ExpenseForm onCreate={onCreate} />);
+    const onCreate = vi.fn().mockResolvedValue(undefined);
+    renderWithAntd(<ExpenseForm onCreate={onCreate} />);
     await fillForm(user);
     await user.click(screen.getByRole("button", { name: /add expense/i }));
 
@@ -72,13 +72,29 @@ describe("ExpenseForm", () => {
 
   it("does not create two expenses on double click", async () => {
     const user = userEvent.setup();
-    const pending = deferred<{ ok: true }>();
+    const pending = deferred<void>();
     const onCreate = vi.fn().mockReturnValue(pending.promise);
-    renderWithMantine(<ExpenseForm onCreate={onCreate} />);
+    renderWithAntd(<ExpenseForm onCreate={onCreate} />);
     await fillForm(user);
 
     await user.dblClick(screen.getByRole("button", { name: /add expense/i }));
-    pending.resolve({ ok: true });
+    pending.resolve();
+
+    await waitFor(() => expect(screen.getByLabelText(/vendor/i)).toHaveValue(""));
+    expect(onCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not create two expenses when the form is submitted twice (e.g. Enter pressed twice)", async () => {
+    const user = userEvent.setup();
+    const pending = deferred<void>();
+    const onCreate = vi.fn().mockReturnValue(pending.promise);
+    renderWithAntd(<ExpenseForm onCreate={onCreate} />);
+    await fillForm(user);
+
+    const form = screen.getByRole("form", { name: /add expense/i });
+    fireEvent.submit(form);
+    fireEvent.submit(form); // кнопка тут не участвует — защищает только submittingRef
+    pending.resolve();
 
     await waitFor(() => expect(screen.getByLabelText(/vendor/i)).toHaveValue(""));
     expect(onCreate).toHaveBeenCalledTimes(1);
@@ -86,8 +102,8 @@ describe("ExpenseForm", () => {
 
   it("can be filled and submitted with the keyboard only", async () => {
     const user = userEvent.setup();
-    const onCreate = vi.fn().mockResolvedValue({ ok: true });
-    renderWithMantine(<ExpenseForm onCreate={onCreate} />);
+    const onCreate = vi.fn().mockResolvedValue(undefined);
+    renderWithAntd(<ExpenseForm onCreate={onCreate} />);
 
     await user.tab(); // Date
     await user.keyboard("2026-12-10");

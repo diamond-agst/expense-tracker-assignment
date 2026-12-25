@@ -1,108 +1,71 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { ApiError, api } from "@/lib/api";
 import { sortExpenses } from "@/lib/format";
 import type { Expense, ExpenseInput } from "@/lib/types";
 
-type State = {
-  accountId: number; // для какого аккаунта получены эти данные
-  status: "loading" | "ready" | "error";
-  expenses: Expense[];
-  error: string | null;
-  actionError: string | null; // ошибка удаления
-};
+type Status = "loading" | "ready" | "error";
 
-const loadingFor = (accountId: number): State => ({
-  accountId,
-  status: "loading",
-  expenses: [],
-  error: null,
-  actionError: null,
-});
-
-export type CreateResult = { ok: true } | { ok: false; error: ApiError };
-
-export function useExpenses(accountId: number | null) {
-  const [state, setState] = useState<State | null>(null);
-  const [reloadKey, setReloadKey] = useState(0);
-  const stateRef = useRef(state);
-  stateRef.current = state;
+/**
+ * Расходы одного аккаунта: загрузка, создание и удаление.
+ * Компонент с этим хуком рендерится с key={accountId}: при смене аккаунта React создаёт
+ * его заново, поэтому строки и запоздалые ответы старого аккаунта не попадают на экран.
+ */
+export function useExpenses(accountId: number) {
+  const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [status, setStatus] = useState<Status>("loading");
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [reloadCount, setReloadCount] = useState(0); // +1 = загрузить список заново
 
   useEffect(() => {
-    if (accountId === null) return;
-    // AbortController отменяет запрос предыдущего аккаунта, если пользователь уже переключился.
+    // AbortController отменяет запрос, если аккаунт сменился или компонент исчез.
     const controller = new AbortController();
-    setState(loadingFor(accountId));
+    setStatus("loading");
 
     api
       .listExpenses(accountId, controller.signal)
-      .then((expenses) => {
-        if (controller.signal.aborted) return; // поздний ответ чужого аккаунта игнорируем
-        setState({ ...loadingFor(accountId), status: "ready", expenses });
+      .then((data) => {
+        if (controller.signal.aborted) return; // запоздалый ответ игнорируем
+        setExpenses(data);
+        setStatus("ready");
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
-        const message = error instanceof ApiError ? error.message : "Failed to load expenses.";
-        setState({ ...loadingFor(accountId), status: "error", error: message });
+        setLoadError(error instanceof ApiError ? error.message : "Failed to load expenses.");
+        setStatus("error");
       });
 
     return () => controller.abort();
-  }, [accountId, reloadKey]);
+  }, [accountId, reloadCount]);
 
-  // Вторая защита: данные показываем, только если они принадлежат выбранному аккаунту.
-  const current: State | null =
-    accountId === null ? null : state?.accountId === accountId ? state : loadingFor(accountId);
+  // Ошибку не ловим: форма сама покажет её у полей и сохранит введённые данные.
+  async function create(input: ExpenseInput) {
+    const created = await api.createExpense(accountId, input);
+    setExpenses((prev) => sortExpenses([...prev, created])); // новая строка без перезагрузки
+  }
 
-  const create = useCallback(
-    async (input: ExpenseInput): Promise<CreateResult> => {
-      if (accountId === null) throw new Error("No account selected");
-      try {
-        const created = await api.createExpense(accountId, input);
-        setState((prev) =>
-          prev && prev.accountId === accountId
-            ? { ...prev, expenses: sortExpenses([...prev.expenses, created]) }
-            : prev,
-        );
-        return { ok: true };
-      } catch (error) {
-        const apiError =
-          error instanceof ApiError ? error : new ApiError(0, "Failed to save the expense.");
-        return { ok: false, error: apiError };
-      }
-    },
-    [accountId],
-  );
+  async function remove(expense: Expense) {
+    if (!expenses.some((e) => e.id === expense.id)) return; // строка уже удаляется
 
-  const remove = useCallback(
-    async (id: number) => {
-      const before = stateRef.current;
-      if (accountId === null || !before || before.accountId !== accountId) return;
-      const removed = before.expenses.find((e) => e.id === id);
-      if (!removed) return;
+    // Optimistic update: убираем строку сразу, не дожидаясь ответа API.
+    setExpenses((prev) => prev.filter((e) => e.id !== expense.id));
+    setDeleteError(null);
+    try {
+      await api.deleteExpense(accountId, expense.id);
+    } catch (error) {
+      // Откат: возвращаем строку, сортировка ставит её на прежнее место.
+      setExpenses((prev) => sortExpenses([...prev.filter((e) => e.id !== expense.id), expense]));
+      const message = error instanceof ApiError ? error.message : "Failed to delete the expense.";
+      setDeleteError(`Could not delete "${expense.vendor}": ${message}`);
+    }
+  }
 
-      // Optimistic: строка исчезает сразу.
-      setState({ ...before, expenses: before.expenses.filter((e) => e.id !== id), actionError: null });
-      try {
-        await api.deleteExpense(accountId, id);
-      } catch (error) {
-        const message = error instanceof ApiError ? error.message : "Failed to delete the expense.";
-        // Rollback: возвращаем строку на место (порядок восстанавливает сортировка).
-        setState((prev) =>
-          prev && prev.accountId === accountId && !prev.expenses.some((e) => e.id === id)
-            ? {
-                ...prev,
-                expenses: sortExpenses([...prev.expenses, removed]),
-                actionError: `Could not delete "${removed.vendor}": ${message}`,
-              }
-            : prev,
-        );
-      }
-    },
-    [accountId],
-  );
+  function reload() {
+    setLoadError(null);
+    setReloadCount((count) => count + 1);
+  }
 
-  const reload = useCallback(() => setReloadKey((key) => key + 1), []);
-
-  return { state: current, create, remove, reload };
+  return { expenses, status, loadError, deleteError, create, remove, reload };
 }

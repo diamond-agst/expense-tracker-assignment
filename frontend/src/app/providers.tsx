@@ -1,8 +1,10 @@
 "use client";
 
-import { MantineProvider } from "@mantine/core";
+import { ConfigProvider } from "antd";
 import type { ReactNode } from "react";
+import { theme } from "@/lib/theme";
 
+// ConfigProvider живёт в клиентском компоненте: layout.tsx остаётся серверным.
 export function Providers({ children }: { children: ReactNode }) {
-  return <MantineProvider>{children}</MantineProvider>;
+  return <ConfigProvider theme={theme}>{children}</ConfigProvider>;
 }

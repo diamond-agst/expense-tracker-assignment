@@ -1,27 +1,24 @@
 "use client";
 
-import { Alert, Button, Stack, TextInput } from "@mantine/core";
-import { FormEvent, useRef, useState } from "react";
-import type { CreateResult } from "@/hooks/useExpenses";
+import { Alert, Button, Form, Input } from "antd";
+import { FormEvent, ReactNode, useRef, useState } from "react";
+import { ApiError } from "@/lib/api";
 import type { ExpenseInput } from "@/lib/types";
 
-type Props = { onCreate: (input: ExpenseInput) => Promise<CreateResult> };
+type Props = { onCreate: (input: ExpenseInput) => Promise<void> };
 
 type Fields = { date: string; vendor: string; amount: string; note: string };
 const EMPTY: Fields = { date: "", vendor: "", amount: "", note: "" };
 
 export function ExpenseForm({ onCreate }: Props) {
   const [values, setValues] = useState<Fields>(EMPTY);
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [errors, setErrors] = useState<Record<string, string | undefined>>({});
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false); // state обновляется асинхронно, ref блокирует двойной клик сразу
 
   function setField(name: keyof Fields, value: string) {
     setValues((prev) => ({ ...prev, [name]: value }));
-    setErrors((prev) => {
-      const { [name]: _removed, ...rest } = prev;
-      return rest;
-    });
+    setErrors((prev) => ({ ...prev, [name]: undefined })); // пользователь исправляет поле — убираем ошибку
   }
 
   // Ошибки браузерной валидации показываем рядом с полем, а не во всплывающем пузыре.
@@ -43,74 +40,94 @@ export function ExpenseForm({ onCreate }: Props) {
     submittingRef.current = true;
     setSubmitting(true);
     setErrors({});
-    const result = await onCreate({
-      date: values.date,
-      vendor: values.vendor.trim(),
-      amount: values.amount,
-      note: values.note.trim() === "" ? null : values.note.trim(),
-    });
-    submittingRef.current = false;
-    setSubmitting(false);
-
-    if (result.ok) {
+    try {
+      await onCreate({
+        date: values.date,
+        vendor: values.vendor.trim(),
+        amount: values.amount,
+        note: values.note.trim() === "" ? null : values.note.trim(),
+      });
       setValues(EMPTY); // успех: форма очищается
-    } else {
-      // Ошибка: значения остаются, показываем сообщения у полей.
-      const { fieldErrors, message } = result.error;
-      setErrors(Object.keys(fieldErrors).length > 0 ? fieldErrors : { form: message });
+    } catch (error) {
+      // Ошибка: значения остаются, сообщения показываем у полей (422) или над формой.
+      if (error instanceof ApiError && Object.keys(error.fieldErrors).length > 0) {
+        setErrors(error.fieldErrors);
+      } else {
+        setErrors({ form: error instanceof ApiError ? error.message : "Failed to save the expense." });
+      }
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
     }
+  }
+
+  // Общие props поля: id для <label>, ошибка привязана к input через aria-describedby.
+  function fieldProps(name: keyof Fields) {
+    return {
+      id: `expense-${name}`,
+      name,
+      value: values[name],
+      onChange: (e: { currentTarget: { value: string } }) => setField(name, e.currentTarget.value),
+      status: errors[name] ? ("error" as const) : undefined,
+      "aria-invalid": errors[name] ? true : undefined,
+      "aria-describedby": errors[name] ? `expense-${name}-error` : undefined,
+    };
   }
 
   return (
     <form onSubmit={handleSubmit} onInvalidCapture={handleInvalid} aria-label="Add expense">
-      <Stack gap="sm">
+      {/* component={false}: Form даёт только вертикальную раскладку, отправкой управляет наш <form>. */}
+      <Form layout="vertical" component={false}>
         {errors.form && (
-          <Alert color="red" role="alert">
-            {errors.form}
-          </Alert>
+          <Alert type="error" showIcon title={errors.form} style={{ marginBottom: 16 }} />
         )}
-        <TextInput
-          label="Date"
-          name="date"
-          type="date"
-          required
-          value={values.date}
-          onChange={(e) => setField("date", e.currentTarget.value)}
-          error={errors.date}
-        />
-        <TextInput
-          label="Vendor"
-          name="vendor"
-          required
-          maxLength={255}
-          value={values.vendor}
-          onChange={(e) => setField("vendor", e.currentTarget.value)}
-          error={errors.vendor}
-        />
-        <TextInput
-          label="Amount (USD)"
-          name="amount"
-          type="number"
-          inputMode="decimal"
-          step="0.01"
-          min="0.01"
-          required
-          value={values.amount}
-          onChange={(e) => setField("amount", e.currentTarget.value)}
-          error={errors.amount}
-        />
-        <TextInput
-          label="Note"
-          name="note"
-          maxLength={1000}
-          value={values.note}
-          onChange={(e) => setField("note", e.currentTarget.value)}
-          error={errors.note}
-        />
-        <Button type="submit" loading={submitting}>
+        <Field name="date" label="Date" required error={errors.date}>
+          <Input type="date" required {...fieldProps("date")} />
+        </Field>
+        <Field name="vendor" label="Vendor" required error={errors.vendor}>
+          <Input maxLength={255} required placeholder="e.g. Home Depot" {...fieldProps("vendor")} />
+        </Field>
+        <Field name="amount" label="Amount (USD)" required error={errors.amount}>
+          <Input
+            type="number"
+            inputMode="decimal"
+            step="0.01"
+            min="0.01"
+            required
+            prefix="$"
+            placeholder="0.00"
+            {...fieldProps("amount")}
+          />
+        </Field>
+        <Field name="note" label="Note" error={errors.note}>
+          <Input maxLength={1000} placeholder="Optional" {...fieldProps("note")} />
+        </Field>
+        <Button type="primary" htmlType="submit" loading={submitting} block>
           Add expense
         </Button>
-      </Stack>
+      </Form>
     </form>
+  );
+}
+
+type FieldProps = {
+  name: keyof Fields;
+  label: string;
+  required?: boolean;
+  error?: string;
+  children: ReactNode;
+};
+
+function Field({ name, label, required, error, children }: FieldProps) {
+  return (
+    <Form.Item
+      label={label}
+      htmlFor={`expense-${name}`}
+      required={required}
+      validateStatus={error ? "error" : undefined}
+      help={error && <span id={`expense-${name}-error`}>{error}</span>}
+    >
+      {children}
+    </Form.Item>
   );
 }

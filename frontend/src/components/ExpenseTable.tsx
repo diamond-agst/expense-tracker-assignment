@@ -1,49 +1,73 @@
 "use client";
 
-import { Button, Table, Text } from "@mantine/core";
+import { Button, Empty, Table, Typography } from "antd";
+import type { ColumnsType } from "antd/es/table";
+import type { CSSProperties } from "react";
 import { formatUsd } from "@/lib/format";
 import type { Expense } from "@/lib/types";
 
-type Props = { expenses: Expense[]; onDelete: (id: number) => void };
+type Props = { expenses: Expense[]; onDelete: (expense: Expense) => void };
+
+// Заголовок колонки виден только скринридерам.
+const visuallyHidden: CSSProperties = {
+  position: "absolute",
+  width: 1,
+  height: 1,
+  overflow: "hidden",
+  clip: "rect(0 0 0 0)",
+  whiteSpace: "nowrap",
+};
 
 export function ExpenseTable({ expenses, onDelete }: Props) {
   if (expenses.length === 0) {
-    return <Text c="dimmed">No expenses yet. Add the first one using the form.</Text>;
+    return (
+      <Empty
+        image={Empty.PRESENTED_IMAGE_SIMPLE}
+        description="No expenses yet. Add the first one using the form."
+      />
+    );
   }
+
+  const columns: ColumnsType<Expense> = [
+    { title: "Date", dataIndex: "date", width: 120 },
+    { title: "Vendor", dataIndex: "vendor" },
+    {
+      title: "Amount (USD)",
+      dataIndex: "amount",
+      align: "right",
+      render: (amount: string) => <Typography.Text strong>{formatUsd(amount)}</Typography.Text>,
+    },
+    {
+      title: "Note",
+      dataIndex: "note",
+      render: (note: string | null) => <Typography.Text type="secondary">{note}</Typography.Text>,
+    },
+    {
+      title: <span style={visuallyHidden}>Actions</span>,
+      key: "actions",
+      align: "right",
+      render: (_, expense) => (
+        <Button
+          size="small"
+          danger
+          aria-label={`Delete ${expense.vendor} expense from ${expense.date}`}
+          onClick={() => onDelete(expense)}
+        >
+          Delete
+        </Button>
+      ),
+    },
+  ];
+
+  // scroll.x: на узком экране таблица прокручивается сама, страница — нет.
   return (
-    <Table striped withTableBorder>
-      <Table.Thead>
-        <Table.Tr>
-          <Table.Th>Date</Table.Th>
-          <Table.Th>Vendor</Table.Th>
-          <Table.Th ta="right">Amount (USD)</Table.Th>
-          <Table.Th>Note</Table.Th>
-          <Table.Th>
-            <span className="sr-only">Actions</span>
-          </Table.Th>
-        </Table.Tr>
-      </Table.Thead>
-      <Table.Tbody>
-        {expenses.map((expense) => (
-          <Table.Tr key={expense.id}>
-            <Table.Td>{expense.date}</Table.Td>
-            <Table.Td>{expense.vendor}</Table.Td>
-            <Table.Td ta="right">{formatUsd(expense.amount)}</Table.Td>
-            <Table.Td>{expense.note}</Table.Td>
-            <Table.Td>
-              <Button
-                size="compact-sm"
-                color="red"
-                variant="light"
-                aria-label={`Delete ${expense.vendor} expense from ${expense.date}`}
-                onClick={() => onDelete(expense.id)}
-              >
-                Delete
-              </Button>
-            </Table.Td>
-          </Table.Tr>
-        ))}
-      </Table.Tbody>
-    </Table>
+    <Table
+      rowKey="id"
+      columns={columns}
+      dataSource={expenses}
+      pagination={false}
+      size="middle"
+      scroll={{ x: "max-content" }}
+    />
   );
 }
