@@ -1,0 +1,8 @@
+fastapi==0.168.4
+uvicorn[standard]==0.34.0
+SQLAlchemy==2.0.36
+alembic==1.14.0
+PyMySQL==1.1.1
+cryptography==51.0.1
+pydantic==2.14.4
+pydantic-settings==2.7.0
