@@ -1,20 +1,10 @@
+import os
 from collections.abc import Iterator
 
-from sqlalchemy import create_engine, event
-from sqlalchemy.engine import Engine
+from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
-from app.config import settings
-
-engine = create_engine(settings.database_url, pool_pre_ping=True)
-
-if engine.dialect.name == "sqlite":
-    # В SQLite внешние ключи по умолчанию выключены. В тестах включаем, чтобы вести себя как InnoDB.
-    @event.listens_for(Engine, "connect")
-    def _enable_sqlite_fk(dbapi_connection, _record):
-        dbapi_connection.execute("PRAGMA foreign_keys=ON")
-
-
+engine = create_engine(os.environ["DATABASE_URL"], pool_pre_ping=True)
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 
 

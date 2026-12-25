@@ -11,7 +11,7 @@ import pytest  # noqa: E402
 from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
-from sqlalchemy import delete  # noqa: E402
+from sqlalchemy import delete, event  # noqa: E402
 
 from app.database import SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
@@ -19,6 +19,12 @@ from app.models import Account, Expense  # noqa: E402
 from app.seed import seed  # noqa: E402
 
 assert engine.dialect.name == "sqlite", "Tests must never run against the main database"
+
+
+@event.listens_for(engine, "connect")
+def enable_sqlite_foreign_keys(dbapi_connection, _record):
+    # В SQLite внешние ключи выключены по умолчанию, включаем их, как в InnoDB.
+    dbapi_connection.execute("PRAGMA foreign_keys=ON")
 
 
 @pytest.fixture(scope="session", autouse=True)
